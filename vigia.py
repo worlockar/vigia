@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+# vigia.py — vigía EXTERNO de los sitios de Worlock (04/12/2026, decisión de Worlock: opción A, repo público en GitHub Actions
+# cada 5 min). Corre fuera de toda la infra propia: si el VPS se cae entero, esto igual avisa. Solo direcciones públicas;
+# el webhook de Discord y el tema de ntfy son secretos del repo (nunca en el código).
+# Avisa una vez cuando algo se cae (2 fallas seguidas, para no avisar por un pestañeo) y una vez cuando vuelve.
+# Estado entre corridas: estado.json (lo guarda/restaura actions/cache).
+import json, os, socket, sys, time, urllib.request
+
+SITIOS = [  # (nombre, url o host:puerto, códigos que cuentan como «anda»)
+    ("dota2.ar", "https://dota2.ar/", {200}),
+    ("worlock.ar", "https://www.worlock.ar/", {200}),
+    ("La Caldera", "https://caldera.worlock.ar/health", {200}),
+    ("login y API de worlock", "https://api.worlock.ar/auth/v1/health", {200}),
+    ("gastos", "https://gastos.worlock.ar/", {200}),
+    ("La Cabina", "https://lacabina.worlock.ar/", {200, 401}),   # 401 = portón de prelanzamiento
+    ("respaldo de D2AR", "https://respaldo.dota2.ar/", {200}),
+    ("Minecraft", "tcp://dota2.ar:25565", None),
+]
+EST = "estado.json"
+
+def probar(url, ok):
+    t0 = time.time()
+    try:
+        if url.startswith("tcp://"):
+            h, p = url[6:].rsplit(":", 1)
+            socket.create_connection((h, int(p)), timeout=10).close(); return True, "abierto", time.time() - t0
+        r = urllib.request.Request(url, headers={"User-Agent": "vigia-externo (github actions)"})
+        try: c = urllib.request.urlopen(r, timeout=15).status
+        except urllib.error.HTTPError as e: c = e.code
+        return c in ok, str(c), time.time() - t0
+    except Exception as e:
+        return False, type(e).__name__, time.time() - t0
+
+def avisar(texto):
+    hook, ntfy = os.environ.get("DISCORD_WEBHOOK"), os.environ.get("NTFY_TOPIC")
+    if "--seco" in sys.argv or not (hook or ntfy): print("[sin avisar]", texto); return
+    if hook:
+        urllib.request.urlopen(urllib.request.Request(hook, data=json.dumps({"content": texto[:1900]}).encode(),
+                               headers={"Content-Type": "application/json", "User-Agent": "vigia-externo"}), timeout=15)
+    if ntfy:
+        urllib.request.urlopen(urllib.request.Request("https://ntfy.sh/" + ntfy, data=texto.encode(), headers={"Title": "Vigía externo"}), timeout=15)
+
+est = json.load(open(EST)) if os.path.exists(EST) else {}
+caidos_nuevos, volvieron = [], []
+for nombre, url, ok in SITIOS:
+    bien, det, seg = probar(url, ok)
+    if not bien:   # segunda prueba enseguida: descarta un pestañeo de la red de GitHub
+        time.sleep(5); bien, det, seg = probar(url, ok)
+    e = est.get(nombre, {"fallas": 0, "caido": False})
+    e["fallas"] = 0 if bien else e["fallas"] + 1
+    if e["fallas"] >= 2 and not e["caido"]: e["caido"] = True; e["desde"] = time.strftime("%d/%m %H:%M UTC"); caidos_nuevos.append(f"{nombre} ({det})")
+    if bien and e["caido"]: volvieron.append(f"{nombre} (caído desde {e.get('desde', '?')})"); e["caido"] = False
+    est[nombre] = e
+    print(f"{'ok ' if bien else 'MAL'} {nombre:24s} {det:12s} {seg:.2f}s")
+if caidos_nuevos: avisar("🔴 **Vigía externo**: no responde " + ", ".join(caidos_nuevos) + ". Visto desde GitHub (fuera del VPS).")
+if volvieron: avisar("✅ **Vigía externo**: volvió " + ", ".join(volvieron) + ".")
+json.dump(est, open(EST, "w"))
