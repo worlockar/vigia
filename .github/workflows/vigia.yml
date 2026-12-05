@@ -1,30 +1,37 @@
-# Vigía externo de los sitios de Worlock: cada 5 min (GitHub puede atrasarlo unos minutos). Repo público = minutos ilimitados.
+# Vigía externo de los sitios de Worlock. Repo público = minutos ilimitados.
+# 05/12/2026: GitHub demora los cron de repos nuevos (4 corridas en 22 h en vez de cada 5 min). Ahora una corrida dura ~5 h 50 min
+# y prueba cada 5 min; al terminar se relanza sola (workflow_dispatch con el token del propio workflow, que GitHub sí permite).
+# El cron de cada hora es la red de seguridad si la cadena se corta; concurrency hace que nunca corran dos a la vez.
 name: vigia
 on:
-  schedule: [{ cron: "*/5 * * * *" }]
+  schedule: [{ cron: "7 * * * *" }]
   workflow_dispatch:
-permissions: { contents: write }
+permissions: { contents: write, actions: write }
 concurrency: { group: vigia, cancel-in-progress: false }
 jobs:
   vigia:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 358
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
         with: { path: estado.json, key: "estado-${{ github.run_id }}", restore-keys: "estado-" }
-      - run: python3 vigia.py
+      - run: python3 vigia.py --bucle 345
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
       - uses: actions/cache/save@v4
         if: always()
         with: { path: estado.json, key: "estado-${{ github.run_id }}" }
+      - name: relanzar
+        if: always()
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh workflow run vigia.yml -R "${{ github.repository }}" || true
       # GitHub apaga los cron de un repo sin actividad en 60 días: una vez por mes deja una marca y la sube.
       - name: latido mensual
-        if: github.event_name == 'schedule'
+        if: always()
         run: |
-          if [ "$(date -u +%d%H%M | cut -c1-4)" = "0100" ]; then
+          if ! grep -q "^$(date -u +%Y-%m)" latido.txt 2>/dev/null; then
             date -u +%FT%TZ > latido.txt; git config user.name vigia; git config user.email vigia@users.noreply.github.com
             git add latido.txt && git commit -qm "latido mensual" && git push -q || true
           fi

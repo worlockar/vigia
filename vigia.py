@@ -40,18 +40,31 @@ def avisar(texto):
     if ntfy:
         urllib.request.urlopen(urllib.request.Request("https://ntfy.sh/" + ntfy, data=texto.encode(), headers={"Title": "Vigía externo"}), timeout=15)
 
+def vuelta(est):
+    caidos_nuevos, volvieron = [], []
+    for nombre, url, ok in SITIOS:
+        bien, det, seg = probar(url, ok)
+        if not bien:   # segunda prueba enseguida: descarta un pestañeo de la red de GitHub
+            time.sleep(5); bien, det, seg = probar(url, ok)
+        e = est.get(nombre, {"fallas": 0, "caido": False})
+        e["fallas"] = 0 if bien else e["fallas"] + 1
+        if e["fallas"] >= 2 and not e["caido"]: e["caido"] = True; e["desde"] = time.strftime("%d/%m %H:%M UTC"); caidos_nuevos.append(f"{nombre} ({det})")
+        if bien and e["caido"]: volvieron.append(f"{nombre} (caído desde {e.get('desde', '?')})"); e["caido"] = False
+        est[nombre] = e
+        print(f"{time.strftime('%H:%M')} {'ok ' if bien else 'MAL'} {nombre:24s} {det:12s} {seg:.2f}s", flush=True)
+    try:
+        if caidos_nuevos: avisar("🔴 **Vigía externo**: no responde " + ", ".join(caidos_nuevos) + ". Visto desde GitHub (fuera del VPS).")
+        if volvieron: avisar("✅ **Vigía externo**: volvió " + ", ".join(volvieron) + ".")
+    except Exception as ex:
+        print("no se pudo avisar:", type(ex).__name__, flush=True)
+    json.dump(est, open(EST, "w"))
+
+# 05/12/2026: GitHub demora muchísimo los cron de un repo nuevo (4 corridas en 22 h en vez de cada 5 min). Por eso una corrida
+# dura casi 6 h y prueba cada 5 min (--bucle MINUTOS); al terminar el workflow se relanza solo. El cron queda de red de seguridad.
 est = json.load(open(EST)) if os.path.exists(EST) else {}
-caidos_nuevos, volvieron = [], []
-for nombre, url, ok in SITIOS:
-    bien, det, seg = probar(url, ok)
-    if not bien:   # segunda prueba enseguida: descarta un pestañeo de la red de GitHub
-        time.sleep(5); bien, det, seg = probar(url, ok)
-    e = est.get(nombre, {"fallas": 0, "caido": False})
-    e["fallas"] = 0 if bien else e["fallas"] + 1
-    if e["fallas"] >= 2 and not e["caido"]: e["caido"] = True; e["desde"] = time.strftime("%d/%m %H:%M UTC"); caidos_nuevos.append(f"{nombre} ({det})")
-    if bien and e["caido"]: volvieron.append(f"{nombre} (caído desde {e.get('desde', '?')})"); e["caido"] = False
-    est[nombre] = e
-    print(f"{'ok ' if bien else 'MAL'} {nombre:24s} {det:12s} {seg:.2f}s")
-if caidos_nuevos: avisar("🔴 **Vigía externo**: no responde " + ", ".join(caidos_nuevos) + ". Visto desde GitHub (fuera del VPS).")
-if volvieron: avisar("✅ **Vigía externo**: volvió " + ", ".join(volvieron) + ".")
-json.dump(est, open(EST, "w"))
+minutos = int(sys.argv[sys.argv.index("--bucle") + 1]) if "--bucle" in sys.argv else 0
+fin = time.time() + minutos * 60
+while True:
+    vuelta(est)
+    if time.time() + 300 > fin: break
+    time.sleep(300 - (time.time() % 300))   # a la próxima marca de 5 minutos
