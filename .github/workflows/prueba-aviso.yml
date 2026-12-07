@@ -1,0 +1,21 @@
+# Prueba puntual (07/12/2026, checklist A11.5): manda un aviso con el mismo camino que vigia.py (secreto del repo, red de GitHub).
+name: prueba-aviso
+on: workflow_dispatch
+jobs:
+  prueba:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -c "import vigia" 2>/dev/null || true
+      - run: |
+          python3 - <<'PY'
+          import importlib.util, sys
+          sys.argv = ["vigia.py"]
+          src = open("vigia.py").read().split("# 05/12/2026: GitHub demora")[0]
+          ns = {}; exec(src, ns)
+          ns["avisar"]("🧪 **Vigía externo · PRUEBA** (checklist A11.5): este aviso salió desde GitHub, fuera del VPS, por el mismo camino que «no responde». No hay que hacer nada.")
+          print("enviado")
+          PY
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
