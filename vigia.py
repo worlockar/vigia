@@ -15,18 +15,25 @@ SITIOS = [  # (nombre, url o host:puerto, códigos que cuentan como «anda»)
     ("La Cabina", "https://lacabina.worlock.ar/", {200, 401}),   # 401 = portón de prelanzamiento
     ("respaldo de D2AR", "https://respaldo.dota2.ar/", {200}),
     ("Minecraft", "tcp://dota2.ar:25565", None),
+    # 07/12/2026 (checklist A11.4): la página del VPS dice VIGIA_OK solo si bots, webs, Minecraft, disco y los vigilantes de adentro
+    # (guardián, secretario, alertas directas, vigía del disco, centinela, integridad) están corriendo. Si alguno se para, avisa este.
+    ("vigilantes del VPS", "https://api.worlock.ar/vigia", {200}, "VIGIA_OK"),
 ]
 EST = "estado.json"
 
-def probar(url, ok):
+def probar(url, ok, texto=None):
     t0 = time.time()
     try:
         if url.startswith("tcp://"):
             h, p = url[6:].rsplit(":", 1)
             socket.create_connection((h, int(p)), timeout=10).close(); return True, "abierto", time.time() - t0
         r = urllib.request.Request(url, headers={"User-Agent": "vigia-externo (github actions)"})
-        try: c = urllib.request.urlopen(r, timeout=15).status
-        except urllib.error.HTTPError as e: c = e.code
+        try:
+            resp = urllib.request.urlopen(r, timeout=15); c = resp.status
+            cuerpo = resp.read(2000).decode("utf-8", "replace") if texto else ""
+        except urllib.error.HTTPError as e: c, cuerpo = e.code, ""
+        if texto and c in ok and texto not in cuerpo:
+            return False, cuerpo.split(": ", 1)[-1].strip()[:200] or "sin " + texto, time.time() - t0
         return c in ok, str(c), time.time() - t0
     except Exception as e:
         return False, type(e).__name__, time.time() - t0
@@ -42,10 +49,10 @@ def avisar(texto):
 
 def vuelta(est):
     caidos_nuevos, volvieron = [], []
-    for nombre, url, ok in SITIOS:
-        bien, det, seg = probar(url, ok)
+    for nombre, url, ok, *tx in SITIOS:
+        bien, det, seg = probar(url, ok, *tx)
         if not bien:   # segunda prueba enseguida: descarta un pestañeo de la red de GitHub
-            time.sleep(5); bien, det, seg = probar(url, ok)
+            time.sleep(5); bien, det, seg = probar(url, ok, *tx)
         e = est.get(nombre, {"fallas": 0, "caido": False})
         e["fallas"] = 0 if bien else e["fallas"] + 1
         if e["fallas"] >= 2 and not e["caido"]: e["caido"] = True; e["desde"] = time.strftime("%d/%m %H:%M UTC"); caidos_nuevos.append(f"{nombre} ({det})")
